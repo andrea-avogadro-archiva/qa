@@ -23,7 +23,11 @@
     --muted: #5c5c5c;
     --border: #dddcd7;
     --error: #b3261e;
-    --focus: #1a5fb4;
+
+    /* Grafico a barre: sotto / sopra la soglia (coppia verificata anche per daltonismo). */
+    --bar-under: #257de0;
+    --bar-over: #c0392b;
+    --grid: #e7e7e7;
 
     /* Colori del semaforo (testo scuro sull'arancione per mantenere il contrasto). */
     --card-good: #1f7a45;
@@ -43,7 +47,9 @@
       --muted: #a8a8a8;
       --border: #3a3a3a;
       --error: #ff9a92;
-      --focus: #8ab4f8;
+      --bar-under: #4a94ec;
+      --bar-over: #ef6a5f;
+      --grid: #3a3a3a;
     }
   }
 
@@ -106,23 +112,116 @@
   .row .value small { color: var(--muted); font-size: 12px; }
   .row .arrow { display: inline-block; min-width: 1em; text-align: center; font-weight: 700; }
 
+  /* Grafico degli ultimi giorni: una colonna per giorno, linea tratteggiata alla soglia. */
+  .chart {
+    grid-column: 1 / -1;
+    margin-top: 12px;
+    position: relative;
+    display: grid;
+    grid-template-columns: 30px 1fr 28px;   /* scala | colonne | etichetta della soglia */
+  }
+  .chart .axis {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .chart .axis span {
+    position: absolute;
+    right: 6px;
+    line-height: 1;
+    transform: translateY(50%);
+  }
+  .chart .plot {
+    grid-column: 2;
+    grid-row: 1;
+    position: relative;
+    height: 96px;
+    display: flex;
+    align-items: flex-end;
+    border-bottom: 1px solid var(--grid);
+  }
+  .chart .gridline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1px solid var(--grid);
+    pointer-events: none;
+  }
+  .chart .slot {
+    position: relative;
+    z-index: 1;                   /* sopra le linee guida, sotto la soglia */
+    flex: 1;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0 1px;               /* 2px di spazio tra barre vicine */
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .chart .slot:focus { outline: none; }
+  .chart .slot:focus-visible .bar { outline: 2px solid var(--text); outline-offset: 2px; }
+  .chart .bar {
+    width: 100%;
+    max-width: 24px;
+    min-height: 1px;
+    border-radius: 4px 4px 0 0;
+    background: var(--bar-under);
+  }
+  .chart .bar.over { background: var(--bar-over); }
+  .chart .slot.active .bar { filter: brightness(1.15); }
+  .chart .threshold {
+    position: absolute;
+    left: 0;
+    right: -28px;
+    z-index: 2;
+    border-top: 2px dotted var(--text);
+    opacity: .7;
+    pointer-events: none;
+  }
+  .chart .threshold span {
+    position: absolute;
+    right: 0;
+    top: -8px;
+    font-size: 11px;
+    line-height: 14px;
+    color: var(--muted);
+    background: var(--surface);
+    padding-left: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+  .chart .days {
+    grid-column: 2;
+    grid-row: 2;
+    display: flex;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .chart .days span { flex: 1; text-align: center; }
+  .chart .tip {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    transform: translateX(-50%);
+    white-space: nowrap;
+    background: var(--text);
+    color: var(--surface);
+    font-size: 12px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    pointer-events: none;
+    z-index: 3;
+  }
+  .chart .tip strong { font-variant-numeric: tabular-nums; }
+  .chart .tip[hidden] { display: none; }
+
   .meta { margin: 0; font-size: 13px; color: var(--muted); }
   .meta:empty { display: none; }
   .meta.error { color: var(--error); }
 
-  button {
-    font: inherit;
-    font-weight: 600;
-    min-height: 48px;
-    width: 100%;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text);
-    cursor: pointer;
-  }
-  button:disabled { opacity: .6; cursor: default; }
-  button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   noscript { display: block; padding: 16px; }
 </style>
 </head>
@@ -138,7 +237,6 @@
 
   <p class="meta" id="updated"></p>
   <p class="meta error" id="error" role="alert"></p>
-  <button type="button" id="refresh">Aggiorna ora</button>
   <noscript>Questa pagina ha bisogno di JavaScript per mostrare i dati.</noscript>
 </main>
 
@@ -162,7 +260,6 @@
 
   const $ = (id) => document.getElementById(id);
   const card = $("card");
-  const refreshButton = $("refresh");
 
   let config = null;
   let configError = null;
@@ -279,6 +376,95 @@
       : `il ${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")} alle ${formatTime(date)}`;
   }
 
+  /**
+   * Colonne con le medie giornaliere della finestra di valutazione e linea tratteggiata
+   * alla soglia. Il valore di ogni giorno compare toccando (o passando sopra) la colonna.
+   */
+  function buildChart(r) {
+    const chart = el("div", "chart");
+    chart.setAttribute("role", "group");
+    chart.setAttribute("aria-label",
+      `Medie giornaliere degli ultimi ${r.window.length} giorni, soglia ${r.threshold} ${UNIT}`);
+
+    // Scala con valori tondi (0, 25, 50, …): il valore più alto è sempre una tacca.
+    const highest = Math.max(r.threshold, ...r.window.map((v) => v.value)) * 1.05;
+    const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000]
+      .find((s) => s * 3 >= highest) ?? Math.ceil(highest / 3);
+    const top = Math.ceil(highest / step) * step;
+    const percent = (value) => `${Math.min(Math.max(0, value), top) / top * 100}%`;
+
+    const axis = el("div", "axis");
+    axis.setAttribute("aria-hidden", "true");
+    const plot = el("div", "plot");
+    for (let tick = 0; tick <= top; tick += step) {
+      const label = el("span", "", String(tick));
+      label.style.bottom = percent(tick);
+      axis.append(label);
+      if (tick > 0) {
+        const gridline = el("div", "gridline");
+        gridline.style.bottom = percent(tick);
+        plot.append(gridline);
+      }
+    }
+    const days = el("div", "days");
+    const tip = el("div", "tip");
+    tip.hidden = true;
+
+    let active = null;
+    const hide = () => {
+      if (active) active.classList.remove("active");
+      active = null;
+      tip.hidden = true;
+    };
+    const show = (slot, v) => {
+      if (hideTip && hideTip !== hide) hideTip(); // un solo valore visibile in tutta la pagina
+      hideTip = hide;
+      if (active) active.classList.remove("active");
+      active = slot;
+      slot.classList.add("active");
+      tip.replaceChildren(el("strong", "", formatValue(v.value)), ` ${UNIT} · ${formatDayMonth(v.day)}`);
+      tip.hidden = false;
+      // Centrato sulla colonna ma senza uscire dal grafico.
+      const half = tip.offsetWidth / 2;
+      const center = plot.offsetLeft + slot.offsetLeft + slot.offsetWidth / 2;
+      tip.style.left = `${Math.min(Math.max(center, half), chart.clientWidth - half)}px`;
+    };
+
+    for (const v of r.window) {
+      const over = v.value > r.threshold;
+      const slot = el("div", "slot");
+      slot.tabIndex = 0;
+      slot.setAttribute("role", "img");
+      slot.setAttribute("aria-label",
+        `${formatDayMonth(v.day)}: ${formatValue(v.value)} ${UNIT}${over ? ", sopra la soglia" : ""}`);
+      const bar = el("div", over ? "bar over" : "bar");
+      bar.style.height = percent(v.value);
+      slot.append(bar);
+
+      slot.addEventListener("pointerenter", (event) => { if (event.pointerType === "mouse") show(slot, v); });
+      slot.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") hide(); });
+      slot.addEventListener("focus", () => show(slot, v));
+      slot.addEventListener("blur", hide);
+      slot.addEventListener("click", (event) => {
+        event.stopPropagation(); // un tocco fuori dalle colonne lo chiude (listener sul documento)
+        show(slot, v);
+      });
+      plot.append(slot);
+      days.append(el("span", "", formatDayMonth(v.day)));
+    }
+
+    const line = el("div", "threshold");
+    line.style.bottom = percent(r.threshold);
+    line.append(el("span", "", String(r.threshold)));
+    plot.append(line);
+
+    chart.append(tip, axis, plot, days);
+    return chart;
+  }
+
+  let hideTip = null; // chiude il valore aperto in uno dei grafici
+  document.addEventListener("click", () => { if (hideTip) hideTip(); });
+
   /** Un blocco per stazione, una riga per inquinante (come format_details in weather_tray.py). */
   function buildDetails(quality) {
     const fragment = document.createDocumentFragment();
@@ -308,6 +494,7 @@
       }
       row.append(value);
       row.append(el("span", "sub", `${r.daysOver}/${r.window.length} giorni sopra ${r.threshold}`));
+      row.append(buildChart(r));
       list.append(row);
     }
     return fragment;
@@ -356,14 +543,9 @@
 
     const errors = configError ? [`configurazione non valida: ${configError}`] : state.errors;
     $("error").textContent = errors.length ? `Errore: ${errors.join("; ")}` : "";
-
-    refreshButton.disabled = state.loading || !config;
-    refreshButton.textContent = state.loading ? "Aggiornamento in corso…" : "Aggiorna ora";
   }
 
   // -- Avvio -------------------------------------------------------------------------------
-  refreshButton.addEventListener("click", refresh);
-
   function refreshIfStale() {
     if (!document.hidden && Date.now() - state.lastAttempt > RESUME_MIN_AGE_MS) refresh();
   }

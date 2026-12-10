@@ -10,8 +10,9 @@
  *  - giorni sopra soglia >= orange_min_days_over -> ARANCIONE (intermedia)
  *  - altrimenti                                  -> VERDE     (buona)
  *  - Il colore complessivo è il peggiore tra tutte le stazioni e gli inquinanti.
- *  - L'andamento (↑ = ↓) usa la retta ai minimi quadrati sulle ultime `trend.window_days`
- *    medie; è "stabile" se la variazione è entro `tolerance_percent` % della soglia.
+ *  - L'andamento (↑ = ↓) confronta l'ultima media con la media dei giorni precedenti,
+ *    sulle ultime `trend.window_days` medie disponibili; è "stabile" se la differenza è
+ *    entro `tolerance_percent` % della soglia.
  *  - Gli inquinanti non elencati (es. O3, ozono) vengono ignorati.
  */
 const AIR_QUALITY_CONFIG = {
@@ -31,7 +32,7 @@ const AIR_QUALITY_CONFIG = {
   },
 
   trend: {
-    window_days: 5,
+    window_days: 3,
     tolerance_percent: 10,
   },
 

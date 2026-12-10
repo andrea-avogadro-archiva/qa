@@ -101,7 +101,7 @@ const AQ = (() => {
       redMinDaysOver: red,
       stations: Object.freeze(stations),
       pollutants: Object.freeze(pollutants),
-      trendWindowDays: readNumber(trend, "window_days", 5, "trend", { integer: true, minimum: 2 }),
+      trendWindowDays: readNumber(trend, "window_days", 3, "trend", { integer: true, minimum: 2 }),
       trendTolerance: readNumber(trend, "tolerance_percent", 10, "trend", { minimum: 0 }) / 100,
     });
   }
@@ -166,25 +166,16 @@ const AQ = (() => {
   }
 
   /**
-   * Variazione totale (primo -> ultimo giorno) lungo la retta ai minimi quadrati.
-   * Si usa la retta e non "ultimo meno primo" perché un singolo giorno anomalo non
-   * deve ribaltare l'andamento; si usano le date vere perché i giorni mancanti non
-   * falsino la pendenza.
+   * Ultimo valore meno la media dei valori precedenti nella finestra: dice se l'ultimo
+   * giorno va meglio o peggio dei giorni prima. La finestra sono le ultime
+   * `trend.window_days` medie disponibili (i giorni mancanti si saltano).
    */
   function changeOverWindow(values) {
-    const xs = values.map((v) => v.ord);
-    const ys = values.map((v) => v.value);
-    const n = xs.length;
-    const meanX = xs.reduce((a, b) => a + b, 0) / n;
-    const meanY = ys.reduce((a, b) => a + b, 0) / n;
-    let sxx = 0;
-    let sxy = 0;
-    for (let i = 0; i < n; i++) {
-      sxx += (xs[i] - meanX) ** 2;
-      sxy += (xs[i] - meanX) * (ys[i] - meanY);
-    }
-    if (sxx === 0) return 0;
-    return (sxy / sxx) * (xs[n - 1] - xs[0]);
+    if (values.length < 2) return 0;
+    const earlier = values.slice(0, -1);
+    let sum = 0;
+    for (const v of earlier) sum += v.value;
+    return values[values.length - 1].value - sum / earlier.length;
   }
 
   /** `change` e `tolerance` sono frazioni della soglia dell'inquinante. */
